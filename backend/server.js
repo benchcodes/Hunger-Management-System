@@ -4,10 +4,33 @@ const cors = require('cors')
 const path = require('path')
 const bcrypt = require('bcryptjs')
 const multer = require('multer')
+const jwt = require('jsonwebtoken')
 require('dotenv').config({ path: path.join(__dirname, '.env') })
 
+const JWT_SECRET = process.env.JWT_SECRET
+if (!JWT_SECRET || JWT_SECRET.length < 32) {
+  console.error('JWT_SECRET is required and must be at least 32 characters long. Set it in backend/.env or your hosting environment.')
+  process.exit(1)
+}
+const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d'
+
+const defaultAllowedOrigins = [
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'https://phams.vercel.app',
+]
+const allowedOrigins = (process.env.CORS_ORIGINS || defaultAllowedOrigins.join(','))
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
+
 const app = express()
-app.use(cors())
+app.use(cors({
+  origin(origin, callback) {
+    if (!origin || allowedOrigins.includes(origin)) return callback(null, true)
+    return callback(new Error('Origin not allowed by CORS'))
+  },
+}))
 app.use(express.json())
 
 const upload = multer({
@@ -60,12 +83,22 @@ function getRequestActor(req) {
   })
 }
 
-// Extract user_id from simple token format: phams-{userId}-token
-function getTokenUserId(req) {
+function getBearerToken(req) {
   const authHeader = req.headers['authorization'] || req.headers['Authorization'] || ''
-  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader
-  const match = token.match(/^phams-(\d+)-token$/)
-  return match ? Number(match[1]) : null
+  return authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim()
+}
+
+// Verify the signed JWT and return the numeric user_id from its subject claim.
+function getTokenUserId(req) {
+  const token = getBearerToken(req)
+  if (!token) return null
+  try {
+    const payload = jwt.verify(token, JWT_SECRET)
+    const userId = Number(payload.sub)
+    return Number.isInteger(userId) && userId > 0 ? userId : null
+  } catch {
+    return null
+  }
 }
 
 // Look up user by token and call cb(err, user) where user has .role, .user_id, .barangay_id
@@ -76,6 +109,28 @@ function getUserFromToken(req, db, cb) {
     if (err) return cb(err, null)
     cb(null, rows && rows[0] ? rows[0] : null)
   })
+}
+
+// Require a valid JWT that maps to an existing user.
+function requireAuth(req, res, next) {
+  getUserFromToken(req, db, (err, user) => {
+    if (err) return res.status(500).json({ error: err.message })
+    if (!user) return res.status(401).json({ error: 'Authentication required.' })
+    req.user = user
+    return next()
+  })
+}
+
+// Require a valid JWT whose user has one of the given roles.
+function requireRole(...roles) {
+  return (req, res, next) => {
+    requireAuth(req, res, () => {
+      if (!roles.includes(req.user.role)) {
+        return res.status(403).json({ error: 'Insufficient permissions.' })
+      }
+      return next()
+    })
+  }
 }
 
 function generateTrackingNumber() {
@@ -381,7 +436,7 @@ app.get('/api/families/:id', (req, res) => {
 })
 
 // POST add new family
-app.post('/api/families', upload.none(), (req, res) => {
+app.post('/api/families', requireRole('Admin', 'Staff'), upload.none(), (req, res) => {
   const {
     barangay_id, family_name, address, head_of_family, phone,
     monthly_income, food_assistance_status, is_npa, priority_score,
@@ -509,7 +564,7 @@ app.post('/api/families', upload.none(), (req, res) => {
 })
 
 // PUT update family
-app.put('/api/families/:id', upload.none(), (req, res) => {
+app.put('/api/families/:id', requireRole('Admin', 'Staff'), upload.none(), (req, res) => {
   const {
     barangay_id, family_name, address, head_of_family, phone,
     monthly_income, food_assistance_status, is_npa, priority_score,
@@ -541,7 +596,7 @@ app.put('/api/families/:id', upload.none(), (req, res) => {
 })
 
 // DELETE (deactivate) family — soft delete via is_active flag
-app.delete('/api/families/:id', (req, res) => {
+app.delete('/api/families/:id', requireRole('Admin', 'Staff'), (req, res) => {
   db.query('UPDATE families SET is_active = 0 WHERE family_id = ?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'Family deactivated.' })
@@ -559,7 +614,7 @@ app.get('/api/families/:id/members', (req, res) => {
 })
 
 // POST add member to a family
-app.post('/api/families/:id/members', upload.none(), (req, res) => {
+app.post('/api/families/:id/members', requireRole('Admin', 'Staff'), upload.none(), (req, res) => {
   const {
     first_name, last_name, date_of_birth, gender,
     relationship, is_pwd, height_cm, weight_kg, nutritional_status,
@@ -586,7 +641,7 @@ app.post('/api/families/:id/members', upload.none(), (req, res) => {
 })
 
 // PUT update family member
-app.put('/api/members/:id', (req, res) => {
+app.put('/api/members/:id', requireRole('Admin', 'Staff'), (req, res) => {
   const { first_name, last_name, date_of_birth, gender, relationship, is_pwd, height_cm, weight_kg, nutritional_status } = req.body
   const heightValue = height_cm !== undefined && height_cm !== null && height_cm !== '' ? Number(height_cm) : null
   const weightValue = weight_kg !== undefined && weight_kg !== null && weight_kg !== '' ? Number(weight_kg) : null
@@ -601,7 +656,7 @@ app.put('/api/members/:id', (req, res) => {
 })
 
 // DELETE family member
-app.delete('/api/members/:id', (req, res) => {
+app.delete('/api/members/:id', requireRole('Admin', 'Staff'), (req, res) => {
   db.query('DELETE FROM family_members WHERE member_id = ?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'Member deleted!' })
@@ -624,7 +679,7 @@ app.get('/api/individuals', (req, res) => {
 })
 
 // POST add individual
-app.post('/api/individuals', upload.single('image'), (req, res) => {
+app.post('/api/individuals', requireRole('Admin', 'Staff'), upload.single('image'), (req, res) => {
   const { name, date_of_birth, gender, barangay_id, registered_by_barangay_id, status, height_cm, weight_kg } = req.body
   const image = req.file ? req.file.buffer : null
   const dobValue = date_of_birth || null
@@ -643,7 +698,7 @@ app.post('/api/individuals', upload.single('image'), (req, res) => {
 })
 
 // PUT update individual
-app.put('/api/individuals/:id', upload.single('image'), (req, res) => {
+app.put('/api/individuals/:id', requireRole('Admin', 'Staff'), upload.single('image'), (req, res) => {
   const { name, date_of_birth, gender, barangay_id, status, height_cm, weight_kg, registered_by_barangay_id } = req.body
   const image = req.file ? req.file.buffer : null
   const dobValue = date_of_birth || null
@@ -671,7 +726,7 @@ app.put('/api/individuals/:id', upload.single('image'), (req, res) => {
 })
 
 // DELETE individual
-app.delete('/api/individuals/:id', (req, res) => {
+app.delete('/api/individuals/:id', requireRole('Admin', 'Staff'), (req, res) => {
   db.query('DELETE FROM individuals WHERE individual_id = ?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'Individual deleted!' })
@@ -711,7 +766,7 @@ app.get('/api/food-supplies', (req, res) => {
 })
 
 // POST add food supply
-app.post('/api/food-supplies', (req, res) => {
+app.post('/api/food-supplies', requireRole('Admin', 'Staff'), (req, res) => {
   const { food_name, unit, total_quantity, barangay_id } = req.body
   if (total_quantity !== undefined && total_quantity !== null && total_quantity !== '') {
     const quantityValue = Number(total_quantity)
@@ -728,7 +783,7 @@ app.post('/api/food-supplies', (req, res) => {
 })
 
 // PUT update food supply
-app.put('/api/food-supplies/:id', (req, res) => {
+app.put('/api/food-supplies/:id', requireRole('Admin', 'Staff'), (req, res) => {
   const { food_name, unit, total_quantity, barangay_id } = req.body
   if (total_quantity !== undefined && total_quantity !== null && total_quantity !== '') {
     const quantityValue = Number(total_quantity)
@@ -745,7 +800,7 @@ app.put('/api/food-supplies/:id', (req, res) => {
 })
 
 // DELETE food supply
-app.delete('/api/food-supplies/:id', (req, res) => {
+app.delete('/api/food-supplies/:id', requireRole('Admin', 'Staff'), (req, res) => {
   db.query('DELETE FROM food_supplies WHERE food_id = ?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'Food supply deleted!' })
@@ -1067,7 +1122,7 @@ app.get('/api/users', (req, res) => {
 })
 
 // DELETE user
-app.delete('/api/users/:id', (req, res) => {
+app.delete('/api/users/:id', requireRole('Admin'), (req, res) => {
   db.query('DELETE FROM users WHERE user_id = ?', [req.params.id], (err) => {
     if (err) return res.status(500).json({ error: err.message })
     res.json({ message: 'User deleted!' })
@@ -1140,7 +1195,7 @@ app.get('/api/distributions', (req, res) => {
 })
 
 // POST add distribution
-app.post('/api/distributions', upload.single('image'), (req, res) => {
+app.post('/api/distributions', requireRole('Admin', 'Staff'), upload.single('image'), (req, res) => {
   const { recipient_type, family_id, individual_id, barangay_id, distribution_type, food_id, quantity, date_given, status } = req.body
   const image = req.file ? req.file.buffer : null
   const actor = getRequestActor(req)
@@ -1237,7 +1292,7 @@ app.post('/api/distributions', upload.single('image'), (req, res) => {
 })
 
 // PUT update distribution status
-app.put('/api/distributions/:id', upload.single('image'), (req, res) => {
+app.put('/api/distributions/:id', requireRole('Admin', 'Staff'), upload.single('image'), (req, res) => {
   const { status } = req.body
   const image = req.file ? req.file.buffer : null
   const actor = getRequestActor(req)
@@ -1320,7 +1375,7 @@ app.put('/api/distributions/:id', upload.single('image'), (req, res) => {
 })
 
 // DELETE distribution
-app.delete('/api/distributions/:id', (req, res) => {
+app.delete('/api/distributions/:id', requireRole('Admin', 'Staff'), (req, res) => {
   const actor = getRequestActor(req)
   const selectSql = `
     SELECT
@@ -1398,6 +1453,8 @@ app.post('/api/auth/login', (req, res) => {
     return res.status(400).json({ message: 'Email and password are required.' })
   }
 
+  const normalizedEmail = String(email).trim().toLowerCase()
+
   const userSql = `
     SELECT u.*, b.name AS barangay_name
     FROM users u
@@ -1405,7 +1462,7 @@ app.post('/api/auth/login', (req, res) => {
     WHERE u.email = ?
   `
 
-  db.query(userSql, [email], (err, results) => {
+  db.query(userSql, [normalizedEmail], (err, results) => {
     if (err) return res.status(500).json({ message: err.message })
     if (!results || results.length === 0) {
       return res.status(401).json({ message: 'Invalid credentials.' })
@@ -1418,7 +1475,7 @@ app.post('/api/auth/login', (req, res) => {
       if (!isMatch) return res.status(401).json({ message: 'Invalid credentials.' })
 
       return res.json({
-        token: `phams-${user.user_id}-token`,
+        token: jwt.sign({ sub: String(user.user_id), role: user.role }, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN }),
         user: {
           user_id: user.user_id,
           name: user.name,
@@ -1434,7 +1491,7 @@ app.post('/api/auth/login', (req, res) => {
 })
 
 // Register new user
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', requireRole('Admin'), (req, res) => {
   const { name, email, password, role, barangay_id } = req.body
 
   if (!name || !email || !password || !role) {

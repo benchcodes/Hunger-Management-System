@@ -95,7 +95,9 @@ cd backend && npm install
 
 # 2. Set up backend environment
 cp backend/.env.example backend/.env
-# Set SUPABASE_DB_URL in backend/.env
+# Set SUPABASE_DB_URL and JWT_SECRET in backend/.env
+# (generate a secret with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+# Optionally set CORS_ORIGINS to your deployed frontend URL(s), comma-separated
 
 # 3. Run backend/schema.supabase.sql in the Supabase SQL Editor
 # 4. Run backend/seed.supabase.sql in the Supabase SQL Editor for 100+ sample dashboard records

@@ -19,15 +19,25 @@ Opens at **http://localhost:5173**. Mock API is on by default — no database or
 
 ---
 
-## Test credentials
+## Accounts
 
-### Admin
-| Email | Password |
-|---|---|
-| admin@pateros.gov.ph | admin123 |
+Login page: **https://hunger-management-system.vercel.app/staff/login**
 
-### Barangay Staff
-All staff accounts use password **`Staff1234`**.
+### Live app accounts
+
+| Role | Email | Password | Scope |
+|---|---|---|---|
+| Administrator | `admin@pateros.gov.ph` | `admin123` | All barangays, full admin access |
+| Barangay Staff | `staff@barangay.gov.ph` | `staff123` | Aguho |
+| Barangay Staff | `magtanggol@pateros.gov.ph` | `magtanggol123` | Magtanggol |
+
+### Local mock mode accounts (default when running `npm run dev`)
+
+| Role | Email | Password | Scope |
+|---|---|---|---|
+| Administrator | `admin@pateros.gov.ph` | `admin123` | Full admin access |
+| Barangay Staff | `staff@pateros.gov.ph` | `staff123` | Sample staff account |
+| Barangay Staff (per barangay) | see table below | `Staff1234` | Assigned barangay |
 
 | Barangay | Email |
 |---|---|
@@ -42,7 +52,7 @@ All staff accounts use password **`Staff1234`**.
 | Santo Rosario-Silangan | staff-santo-rosario-silangan@pateros.gov.ph |
 | Tabacalera | staff-tabacalera@pateros.gov.ph |
 
-> These credentials work in both **mock mode** (localhost default) and against the configured live backend.
+> The `staff-*@pateros.gov.ph` accounts exist only in mock mode. On the live app, create additional staff accounts from the Admin dashboard (User Management). Change the default passwords before sharing the app publicly.
 
 ---
 
@@ -72,7 +82,7 @@ To test against the shared production database:
 
 ## What to expect when testing
 
-- **Staff portal** (`/staff/login`) — select "Barangay Staff", enter a staff email + `Staff1234`. You land on the staff dashboard scoped to that barangay only (families, distributions, and NPA individuals are filtered to your barangay).
+- **Staff portal** (`/staff/login`) — select "Barangay Staff" and sign in with a staff account from the Accounts section (e.g. `staff@barangay.gov.ph` / `staff123` on the live app). You land on the staff dashboard scoped to that barangay only (families, distributions, and NPA individuals are filtered to your barangay).
 - **Admin portal** (`/staff/login`) — select "Administrator", enter `admin@pateros.gov.ph` / `admin123`. You land on `/admin/dashboard` with access to all barangays.
 - **Wrong password** → shows an error message (does not silently redirect).
 - **NPA individuals** (`/staff/individuals/no-address`) — each barangay staff only sees the NPA individuals registered by their own barangay.

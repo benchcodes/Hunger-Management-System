@@ -4,7 +4,7 @@ Full-stack web app for managing household beneficiary registration, priority sco
 
 - **Frontend:** React 19 + Vite + Tailwind CSS 4 → deployed on Vercel
 - **Backend:** Express.js + Supabase Postgres → deployed on Vercel
-- **Live app:** https://phams.vercel.app *(or your Vercel URL)*
+- **Live app:** https://hunger-management-system.vercel.app
 
 ---
 

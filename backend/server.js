@@ -17,7 +17,7 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '7d'
 const defaultAllowedOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
-  'https://phams.vercel.app',
+  'https://hunger-management-system.vercel.app',
 ]
 const allowedOrigins = (process.env.CORS_ORIGINS || defaultAllowedOrigins.join(','))
   .split(',')

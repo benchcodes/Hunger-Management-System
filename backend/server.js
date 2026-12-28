@@ -18,6 +18,7 @@ const defaultAllowedOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'https://hunger-management-system.vercel.app',
+  'https://phams.vercel.app',
 ]
 const allowedOrigins = (process.env.CORS_ORIGINS || defaultAllowedOrigins.join(','))
   .split(',')
@@ -27,8 +28,11 @@ const allowedOrigins = (process.env.CORS_ORIGINS || defaultAllowedOrigins.join('
 const app = express()
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.includes(origin)) return callback(null, true)
-    return callback(new Error('Origin not allowed by CORS'))
+    // Requests without an Origin header (curl, server-to-server) are always allowed.
+    // Disallowed origins simply get no CORS headers (the browser blocks the cross-origin
+    // response), instead of throwing and turning same-origin requests into 500 errors.
+    if (!origin) return callback(null, true)
+    return callback(null, allowedOrigins.includes(origin))
   },
 }))
 app.use(express.json())
@@ -1525,6 +1529,13 @@ app.post('/api/auth/register', requireRole('Admin'), (req, res) => {
       })
     })
   })
+})
+
+// Always return JSON errors so the frontend never tries to JSON.parse an HTML error page.
+app.use((err, req, res, next) => {
+  console.error(err)
+  if (res.headersSent) return next(err)
+  res.status(err.status || 500).json({ message: err.message || 'Internal server error.' })
 })
 
 // ─── START SERVER ─────────────────────────────────────────────────────────────
